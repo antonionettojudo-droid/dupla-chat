@@ -1,0 +1,122 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Dupla</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><link rel="manifest" href="manifest.json">
+<style>
+:root{--bg:#eef3f2;--card:#fff;--ink:#12343b;--brand:#12343b;--sig:#ffcf33;--red:#c8362f;color-scheme:light}
+@media(prefers-color-scheme:dark){:root{--bg:#0c2126;--card:#163138;--ink:#e8f1ef;--brand:#1d454e;color-scheme:dark}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;height:100dvh;background:var(--bg);color:var(--ink);font:16px system-ui,sans-serif}
+button,input{font:inherit;border-radius:10px;border:1px solid #8aa;padding:10px 14px;background:var(--card);color:var(--ink)}
+button{cursor:pointer}.go{background:var(--sig);color:#12343b;border:0;font-weight:700}.stop{background:var(--red);color:#fff;border:0}
+#login{max-width:340px;margin:auto;padding:15vh 20px;display:grid;gap:12px}h1{font-size:3rem;margin:0}
+#app{height:100%;max-width:720px;margin:auto;display:flex;flex-direction:column}
+header{background:var(--brand);color:#fff;padding:12px;display:flex;gap:8px;align-items:center}
+header div{flex:1;min-width:0}header small{display:block;opacity:.8}
+#list{flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:8px}
+.m{max-width:80%;align-self:flex-start;background:var(--card);padding:8px 12px;border-radius:14px 14px 14px 3px;overflow-wrap:anywhere;white-space:pre-wrap}
+.m.me{align-self:flex-end;background:var(--sig);color:#12343b;border-radius:14px 14px 3px 14px}
+.m b{display:block;font-size:.8rem}.m img{max-width:100%;display:block;border-radius:8px}.m a{color:inherit;display:block}.m small{display:block;font-size:.7rem;opacity:.65}
+#bar{display:flex;gap:8px;padding:10px}#text{flex:1;min-width:0}
+#call{position:fixed;inset:0;background:#0c2126f5;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:16px}
+#remote{width:100%;max-height:60vh}#local{width:110px;border-radius:8px}
+</style></head><body>
+<div id="login"><h1>Dupla</h1><input id="name" placeholder="Seu nome" maxlength="20"><button class="go" id="enter">Entrar</button><span id="err"></span></div>
+<div id="app" hidden>
+<header><div><b id="peer">Seu colega</b><small id="status">offline</small></div><button id="bell" title="Ativar notificações">🔔</button><button id="voice" title="Ligar">📞</button><button id="video" title="Chamada de vídeo">🎥</button></header>
+<div id="list"></div>
+<div id="bar"><button id="attach" title="Enviar arquivo">📎</button><input type="file" id="file" hidden><input id="text" placeholder="Mensagem"><button class="go" id="send">Enviar</button></div>
+</div>
+<div id="call" hidden><h2 id="ctitle"></h2><video id="remote" autoplay playsinline></video><video id="local" autoplay playsinline muted></video>
+<div><button class="go" id="accept">Atender</button> <button id="mute">Silenciar microfone</button> <button class="stop" id="end">Desligar</button></div></div>
+<script src="/socket.io/socket.io.js"></script>
+<script>
+const $=id=>document.getElementById(id),s=io();
+let me,key,creds,pc,stream,incoming,queue=[],busy=false,ctx,ringer,unread=0;
+function enter(){
+  creds={name:$('name').value};
+  s.connect();
+  s.emit('join',creds,r=>{
+    if(r.error){creds=null;$('err').textContent=r.error;return;}
+    me=r.name;key=r.key;$('login').hidden=true;$('app').hidden=false;
+    $('list').textContent='';r.msgs.forEach(add);
+    if(window.Notification&&Notification.permission==='granted')notify();
+  });
+}
+$('enter').onclick=enter;$('name').onkeydown=e=>e.key==='Enter'&&enter();
+s.io.on('reconnect',()=>creds&&enter());
+function add(m){
+  const d=document.createElement('div');d.className='m'+(m.from===me?' me':'');
+  const who=document.createElement('b');who.textContent=m.from;d.append(who);
+  if(m.text)d.append(m.text);
+  if(m.file){
+    if(m.file.startsWith('data:image/')){const i=new Image();i.src=m.file;d.append(i);}
+    const a=document.createElement('a');a.href=m.file;a.download=m.fileName;a.textContent='Baixar '+m.fileName;d.append(a);
+  }
+  const t=document.createElement('small');t.textContent=new Date(m.at).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
+  d.append(t);$('list').append(d);$('list').scrollTop=1e9;
+}
+function beep(){try{ctx=ctx||new AudioContext();const o=ctx.createOscillator(),g=ctx.createGain();g.gain.value=.1;o.frequency.value=880;o.connect(g).connect(ctx.destination);o.start();o.stop(ctx.currentTime+.2);}catch{}}
+s.on('msg',m=>{add(m);if(m.from!==me){beep();if(document.hidden)document.title='('+(++unread)+') Dupla';}});
+document.onvisibilitychange=()=>{if(!document.hidden){unread=0;document.title='Dupla';}};
+let other='';
+s.on('online',l=>{const o=l.find(n=>n!==me);if(o)other=o;$('peer').textContent=other||'Seu colega';$('status').textContent=o?'online':'offline';});
+let tt;s.on('typing',()=>{$('status').textContent='digitando…';clearTimeout(tt);tt=setTimeout(()=>$('status').textContent='online',1500);});
+function send(){const t=$('text').value.trim();if(t){s.emit('msg',{text:t});$('text').value='';}}
+$('send').onclick=send;$('text').onkeydown=e=>e.key==='Enter'?send():s.emit('typing');
+$('attach').onclick=()=>$('file').click();
+$('file').onchange=()=>{const f=$('file').files[0];$('file').value='';if(!f)return;if(f.size>5e6)return alert('O arquivo passa de 5 MB.');
+  const r=new FileReader();r.onload=()=>s.emit('msg',{file:r.result,fileName:f.name});r.readAsDataURL(f);};
+async function notify(){
+  try{
+    if(await Notification.requestPermission()!=='granted')return alert('Libere as notificações nas configurações do navegador.');
+    await navigator.serviceWorker.register('sw.js');
+    const reg=await navigator.serviceWorker.ready;
+    let sub=await reg.pushManager.getSubscription();
+    if(sub&&localStorage.vapid!==key){await sub.unsubscribe();sub=null;}
+    sub=sub||await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:key});
+    localStorage.vapid=key;s.emit('subscribe',sub.toJSON());$('bell').textContent='🔔✓';
+  }catch{alert('Não foi possível ativar. No iPhone, adicione o site à Tela de Início primeiro.');}
+}
+$('bell').onclick=notify;
+function screen(title,ringing){$('call').hidden=false;$('ctitle').textContent=title;$('accept').hidden=!ringing;$('mute').hidden=ringing;}
+function end(tell){
+  if(tell)s.emit('signal',{type:'end'});
+  pc?.close();pc=null;stream?.getTracks().forEach(t=>t.stop());stream=null;incoming=null;queue=[];busy=false;
+  clearInterval(ringer);$('remote').srcObject=$('local').srcObject=null;$('call').hidden=true;
+}
+async function media(video){
+  const got=await navigator.mediaDevices.getUserMedia({audio:true,video});
+  if(!busy){got.getTracks().forEach(t=>t.stop());throw 0;}
+  stream=got;$('local').srcObject=stream;$('local').hidden=!video;
+}
+function peer(){
+  pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});
+  stream.getTracks().forEach(t=>pc.addTrack(t,stream));
+  pc.onicecandidate=e=>e.candidate&&s.emit('signal',{type:'ice',ice:e.candidate});
+  pc.ontrack=e=>$('remote').srcObject=e.streams[0];
+  pc.onconnectionstatechange=()=>{if(pc?.connectionState==='connected')screen('Em chamada');if(pc?.connectionState==='failed'){end(true);alert('A conexão da chamada falhou.');}};
+}
+async function start(video){
+  if(busy)return;busy=true;
+  try{await media(video);screen('Chamando…');s.emit('signal',{type:'invite',video});}
+  catch{if(busy){end();alert('Permita o acesso ao microfone e à câmera.');}}
+}
+$('voice').onclick=()=>start(false);$('video').onclick=()=>start(true);
+$('accept').onclick=async()=>{
+  clearInterval(ringer);$('accept').hidden=true;
+  try{await media(incoming.video);peer();screen('Conectando…');s.emit('signal',{type:'accept'});}catch{if(busy)end(true);}
+};
+$('end').onclick=()=>end(true);
+$('mute').onclick=()=>{const t=stream?.getAudioTracks()[0];if(!t)return;t.enabled=!t.enabled;$('mute').textContent=t.enabled?'Silenciar microfone':'Ativar microfone';};
+s.on('signal',async d=>{
+  if(d.type==='invite'){if(busy)return;busy=true;incoming=d;screen(d.from+' está ligando',true);$('local').hidden=true;beep();ringer=setInterval(beep,1200);return;}
+  if(!busy)return;
+  if(d.type==='end')return end();
+  if(d.type==='accept'){peer();await pc.setLocalDescription(await pc.createOffer());s.emit('signal',{type:'sdp',sdp:pc.localDescription});}
+  if(d.type==='sdp'&&pc){
+    await pc.setRemoteDescription(d.sdp);
+    for(const c of queue.splice(0))await pc.addIceCandidate(c);
+    if(d.sdp.type==='offer'){await pc.setLocalDescription(await pc.createAnswer());s.emit('signal',{type:'sdp',sdp:pc.localDescription});}
+  }
+  if(d.type==='ice'){if(pc?.remoteDescription)await pc.addIceCandidate(d.ice);else queue.push(d.ice);}
+});
+</script></body></html>
